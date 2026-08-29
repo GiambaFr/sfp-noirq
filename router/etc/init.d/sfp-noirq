@@ -1,0 +1,50 @@
+#!/bin/sh /etc/rc.common
+# sfp-noirq — load the sfp-noirq module at boot, resolving the IRQ by NAME so it
+# survives IRQ renumbering. Refuses to load a module built for a different kernel
+# (vermagic guard) and records a status marker for external monitoring.
+#
+# Config (optional): /etc/sfp-noirq.conf may set  IRQ_NAME=<name>
+#   default: sfp1-mod-def0
+#
+# Install: copy this file to /etc/init.d/sfp-noirq, chmod +x, then
+#   /etc/init.d/sfp-noirq enable
+START=99
+
+KO=/etc/sfp-noirq.ko
+MARK=/tmp/sfp-noirq.status
+IRQ_NAME=sfp1-mod-def0
+[ -f /etc/sfp-noirq.conf ] && . /etc/sfp-noirq.conf
+
+boot() {
+	[ -f "$KO" ] || { echo "absent" > "$MARK"; return 0; }
+
+	# vermagic guard: never insmod a .ko built for another kernel
+	KV=$(uname -r)
+	VM=$(grep -a -o "vermagic=[0-9][0-9.]*" "$KO" 2>/dev/null | head -1 | cut -d= -f2)
+	if [ "$VM" != "$KV" ]; then
+		logger -t sfp-noirq -p daemon.err \
+			"STALE: module built for kernel $VM but running $KV -> fix INACTIVE, rebuild required"
+		echo "STALE ko=$VM kernel=$KV" > "$MARK"
+		return 0
+	fi
+
+	IRQ=$(awk -F"[ :]+" -v n="$IRQ_NAME" '$0 ~ n {print $2}' /proc/interrupts | head -1)
+	if [ -z "$IRQ" ]; then
+		logger -t sfp-noirq -p daemon.err "IRQ '$IRQ_NAME' not found in /proc/interrupts"
+		echo "no-irq" > "$MARK"
+		return 0
+	fi
+
+	if insmod "$KO" irq="$IRQ" 2>/dev/null; then
+		logger -t sfp-noirq "IRQ $IRQ ($IRQ_NAME) disabled — chatter suppressed"
+		echo "ACTIVE irq=$IRQ" > "$MARK"
+	else
+		logger -t sfp-noirq -p daemon.err "insmod failed -> fix INACTIVE"
+		echo "insmod-failed" > "$MARK"
+	fi
+}
+
+stop() {
+	rmmod sfp_noirq 2>/dev/null && logger -t sfp-noirq "module unloaded (IRQ re-enabled)"
+	echo "stopped" > "$MARK"
+}

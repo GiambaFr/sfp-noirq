@@ -1,0 +1,5 @@
+/.build/
+/out/
+*.ko
+*.tar.zst
+*.tar.xz
